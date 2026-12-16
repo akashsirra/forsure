@@ -97,6 +97,14 @@ Explain → Show → Try → Observe → Detect → Re-teach → Practice → Ma
 
 🚧 Early development — architecture and MVP are being built.
 
+## Develop locally
+
+Use Node.js 22.18 or later. Run `npm ci`, then `npm run dev` and open <http://localhost:3000>. Use `npm run typecheck` and `npm run build` to verify changes.
+
+Run `npm run test:python` after installation to check the playground wrapper against the same Pyodide version and its locally installed WebAssembly interpreter. The tests use only synthetic Python snippets and need no CDN once dependencies are installed. The test runtime is a development dependency and is not included in the deployed site.
+
+The prototype needs no AI API key or hosting account. The browser loads Pyodide from its pinned CDN URL, so evaluating Python requires network access on the first load. The current lesson is a guided prototype, not a release of the full roadmap.
+
 ## License
 
 License will be added when the project reaches its first public release.

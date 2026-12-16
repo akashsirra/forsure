@@ -1,23 +1,36 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ChevronRight, Code2, Lightbulb, Loader2, Play, Sparkles, Trophy } from "lucide-react";
 import { firstLesson } from "@/lib/lesson";
+import { runLessonSource } from "@/lib/python-lesson";
 
 type Stage = "goal" | "steps" | "computer" | "mastered";
+const PYTHON_LOAD_ERROR = "Could not load Python. Check your connection and press Run to retry.";
+const PYTHON_INDEX_URL = "https://cdn.jsdelivr.net/pyodide/v0.27.2/full/";
+type CDNModule = typeof import("https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.mjs");
+
+function loadPythonModule(retry = 0): Promise<CDNModule> {
+  const url = new URL("pyodide.mjs", PYTHON_INDEX_URL);
+  // Browsers can remember a rejected module for a URL. Only retry attempts
+  // get a fresh URL; the normal module remains cacheable and version-pinned.
+  if (retry > 0) url.searchParams.set("forsure-retry", String(retry));
+  return import(/* webpackIgnore: true */ url.href);
+}
 
 export default function Home() {
   const [selected,setSelected]=useState<string|null>(null),[step,setStep]=useState(0),[mastered,setMastered]=useState(false);
   const [attempts,setAttempts]=useState(0),[stage,setStage]=useState<Stage>("goal"),[showHint,setShowHint]=useState(false);
   const [code,setCode]=useState('print("Pick up the apple")'),[output,setOutput]=useState(""),[running,setRunning]=useState(false),[pyReady,setPyReady]=useState(false),[pyError,setPyError]=useState("");
 
+  const pythonRetry = useRef(0);
   const isCorrect=selected===firstLesson.challenge.answer;
   useEffect(()=>{setStage(step===0?"goal":step===1?"steps":"computer")},[step]);
 
   useEffect(()=>{
     let alive=true;
-    import(/* webpackIgnore: true */ "https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.mjs")
-      .then(()=>{if(alive)setPyReady(true)}).catch(()=>{if(alive)setPyError("Python runtime could not load yet.")});
+    loadPythonModule()
+      .then(()=>{if(alive)setPyReady(true)}).catch(()=>{if(alive){pythonRetry.current=Math.max(1,pythonRetry.current);setPyError(PYTHON_LOAD_ERROR)}});
     return()=>{alive=false};
   },[]);
 
@@ -32,23 +45,19 @@ export default function Home() {
   async function runPython(){
     setRunning(true);setOutput("");setPyError("");
     try{
-      const mod=await import(/* webpackIgnore: true */ "https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.mjs");
-      const py=await mod.loadPyodide({indexURL:"https://cdn.jsdelivr.net/pyodide/v0.27.2/full/"});
-      const wrapped = [
-        "import io, sys",
-        "_forsure_out = io.StringIO()",
-        "_forsure_err = io.StringIO()",
-        "_forsure_old_out, _forsure_old_err = sys.stdout, sys.stderr",
-        "sys.stdout, sys.stderr = _forsure_out, _forsure_err",
-        "try:",
-        "    exec(" + JSON.stringify(code) + ", {\"__name__\": \"__main__\"})",
-        "finally:",
-        "    sys.stdout, sys.stderr = _forsure_old_out, _forsure_old_err",
-        "_forsure_text = _forsure_out.getvalue() + _forsure_err.getvalue()",
-        "_forsure_text"
-      ].join("\n");
-      const result=await py.runPythonAsync(wrapped);
-      setOutput(result ? String(result) : "Program finished successfully.");
+      const py=await (async()=>{
+        try{
+          const mod=await loadPythonModule(pythonRetry.current);
+          const runtime=await mod.loadPyodide({indexURL:PYTHON_INDEX_URL});
+          setPyReady(true);
+          return runtime;
+        }catch{
+          pythonRetry.current++;
+          setPyReady(false);
+          throw new Error(PYTHON_LOAD_ERROR);
+        }
+      })();
+      setOutput(await runLessonSource(py, code));
       if(code.includes("print(")&&code.includes("Pick up the apple"))setStage("computer");
     }catch(e){setPyError(e instanceof Error?e.message:String(e))}finally{setRunning(false)}
   }
@@ -77,7 +86,7 @@ export default function Home() {
         <button className="continue" onClick={continueLesson} disabled={!isCorrect}>{mastered?<><Trophy size={19}/> Lesson mastered</>:<>Continue <ChevronRight size={19}/></>}</button>
         {mastered&&<div className="mastery"><Trophy size={22}/><div><b>Understanding check passed.</b><p>Forsure recorded your first mastery signal after {attempts} attempt{attempts===1?"":"s"}.</p></div></div>}
 
-        <section className="playground"><div className="playground-top"><div><div className="play-kicker"><Code2 size={15}/> BUILD THE IDEA</div><h2>Now tell the computer.</h2><p>Turn the instruction you just understood into Python.</p></div><span className={"python-status "+(pyReady?"ready":"")}>{pyReady?"● Python ready":"○ Loading Python"}</span></div>
+        <section className="playground"><div className="playground-top"><div><div className="play-kicker"><Code2 size={15}/> BUILD THE IDEA</div><h2>Now tell the computer.</h2><p>Turn the instruction you just understood into Python.</p></div><span className={"python-status "+(pyReady?"ready":"")}>{pyReady?"● Python ready":pyError===PYTHON_LOAD_ERROR?"○ Python unavailable":"○ Loading Python"}</span></div>
           <div className="editor"><div className="editor-bar"><span>lesson_01.py</span><button onClick={runPython} disabled={running}>{running?<><Loader2 className="spin" size={15}/> Running</>:<><Play size={15}/> Run</>}</button></div><textarea value={code} onChange={e=>setCode(e.target.value)} spellCheck={false} aria-label="Python code editor"/><div className="output"><span>OUTPUT</span>{output?<pre>{output}</pre>:pyError?<pre className="error">{pyError}</pre>:<pre>Run your code to see what the computer does.</pre>}</div></div>
           <div className="coach-note"><span>F</span><div><b>Forsure coach</b><p>{output ? <>Nice. You gave the computer a concrete instruction. Next, we&apos;ll learn what <code>print()</code> actually does.</> : <>Try running the starter code. Then change the words inside <code>print()</code> and run it again. Watch what changes.</>}</p></div></div>
         </section>
